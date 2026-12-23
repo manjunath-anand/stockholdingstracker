@@ -1,0 +1,23 @@
+market:
+  # Share quantities are used to calculate portfolio market value and day change.
+  portfolio:
+    BHARATFORG: 250
+    HCLTECH: 400
+    HDFCLIFE: 300
+    HDFCBANK: 300
+    ICICIBANK: 300
+    INFY: 1000
+    ITC: 700
+    JIOFIN:  1500
+    KAYNES: 100
+    KEC: 500
+    LICI: 600
+    LT: 350
+    PARAS: 150
+    PGEL: 200
+    PPLPHARMA: 1000
+    RELIANCE: 500
+    TCS: 1150
+
+storage:
+  sqlite_path: data/holdings.db
