@@ -113,6 +113,7 @@ latest_time = pd.to_datetime(snapshot_series["latest"]["timestamp"], utc=True)
 latest_time = latest_time.tz_convert("Asia/Kolkata").strftime("%H:%M:%S IST")
 oi_summary = latest.get("oi_summary") or {}
 price_action = latest.get("price_action") or {}
+futures = latest.get("futures") or {}
 levels = latest.get("support_resistance") or {}
 support = levels.get("support") or {}
 resistance = levels.get("resistance") or {}
@@ -335,6 +336,19 @@ with price_tab:
         "One-minute momentum",
         f"{display_number(momentum)}%" if momentum is not None else "—",
     )
+    futures_columns = st.columns(3)
+    futures_columns[0].metric(
+        "Nearest liquid futures VWAP",
+        display_number(futures.get("vwap")),
+    )
+    futures_columns[1].metric(
+        "Futures VWAP distance / index ATR",
+        display_number(futures.get("vwap_dist_atr")),
+    )
+    futures_columns[2].metric(
+        "Futures-index basis / index ATR",
+        display_number(futures.get("index_basis_atr")),
+    )
 
     if not spot_history.empty:
         st.subheader("Underlying price and VWAP")
@@ -368,6 +382,7 @@ with price_tab:
 
     st.caption(
         f"Price-action bars available in the latest snapshot: "
-        f"{display_integer(price_action.get('bars_available'))}. VWAP, ATR, and "
-        "momentum are calculated from the analyzer's live session data."
+        f"{display_integer(price_action.get('bars_available'))}. Index VWAP remains "
+        "unavailable when the index feed does not report volume; futures VWAP uses "
+        "futures prices and volume, normalized by index ATR."
     )

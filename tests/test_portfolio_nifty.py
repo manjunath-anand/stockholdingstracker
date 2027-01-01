@@ -9,9 +9,11 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from src.portfolio_nifty import (
+    MarketBar,
     PortfolioNiftyInput,
     PositionExposure,
     calculate_cash_flow_delta,
+    calculate_directional_features,
     calculate_exposures,
     index_symbol_for_portfolio,
 )
@@ -80,11 +82,23 @@ class PortfolioNiftyRawTests(unittest.TestCase):
                 "profit_level_ratio",
                 "profit_positive_streak_min",
                 "profit_positive_ratio_15m",
+                "profit_slope_3m",
+                "profit_growth_consistency_3m",
                 "profit_slope_10m",
                 "profit_growth_consistency_10m",
                 "profit_trend_r2_10m",
                 "nifty_return_5m",
                 "adx_change_5m",
+                "adx_14_1m",
+                "plus_di_14_1m",
+                "minus_di_14_1m",
+                "di_spread_1m",
+                "adx_14_5m",
+                "plus_di_14_5m",
+                "minus_di_14_5m",
+                "di_spread_5m",
+                "di_spread_change_3m",
+                "adx_change_3m",
             },
         )
         self.assertEqual(journal_mode.lower(), "wal")
@@ -167,6 +181,16 @@ class PortfolioNiftyRawTests(unittest.TestCase):
                 "profit_trend_r2_10m",
                 "nifty_return_5m",
                 "adx_change_5m",
+                "adx_14_1m",
+                "plus_di_14_1m",
+                "minus_di_14_1m",
+                "di_spread_1m",
+                "adx_14_5m",
+                "plus_di_14_5m",
+                "minus_di_14_5m",
+                "di_spread_5m",
+                "di_spread_change_3m",
+                "adx_change_3m",
             }.issubset(columns)
         )
         self.assertTrue(
@@ -231,8 +255,10 @@ class PortfolioNiftyRawTests(unittest.TestCase):
             self.session_date, "Banking", limit=1
         )[0]
         self.assertAlmostEqual(latest["profit_level_ratio"], 0.009)
-        self.assertEqual(latest["profit_positive_streak_min"], 9.0)
+        self.assertEqual(latest["profit_positive_streak_min"], 8.0)
         self.assertAlmostEqual(latest["profit_positive_ratio_15m"], 9.0 / 15)
+        self.assertAlmostEqual(latest["profit_slope_3m"], 0.001)
+        self.assertEqual(latest["profit_growth_consistency_3m"], 1.0)
         self.assertAlmostEqual(latest["profit_slope_10m"], 0.001)
         self.assertEqual(latest["profit_growth_consistency_10m"], 1.0)
         self.assertEqual(latest["profit_trend_r2_10m"], 1.0)
@@ -248,6 +274,22 @@ class PortfolioNiftyRawTests(unittest.TestCase):
             self.session_date, "Banking", limit=1
         )[0]
         self.assertEqual(reset["profit_positive_streak_min"], 0.0)
+
+    def test_profit_positive_streak_uses_elapsed_minutes(self) -> None:
+        self.store.record_portfolio_nifty_raw(
+            self.sample(0, profit=0.0, portfolio_ref_value=1000.0)
+        )
+        self.store.record_portfolio_nifty_raw(
+            self.sample(2, profit=10.0, portfolio_ref_value=1000.0)
+        )
+        self.store.record_portfolio_nifty_raw(
+            self.sample(5, profit=12.0, portfolio_ref_value=1000.0)
+        )
+
+        latest = self.store.recent_portfolio_nifty_raw(
+            self.session_date, "Banking", limit=1
+        )[0]
+        self.assertEqual(latest["profit_positive_streak_min"], 3.0)
 
     def test_zero_atr_leaves_normalized_indicators_null(self) -> None:
         for offset in range(35):
@@ -299,6 +341,207 @@ class PortfolioNiftyRawTests(unittest.TestCase):
 
         self.assertAlmostEqual(result[0], 5.0 / 129.0)
         self.assertAlmostEqual(result[1], 0.0)
+
+    def test_directional_indicators_warm_up_on_completed_one_and_five_minute_candles(
+        self,
+    ) -> None:
+        for offset in range(146):
+            price = 100.0 + offset
+            self.store.record_portfolio_nifty_raw(
+                self.sample(
+                    offset,
+                    nifty_ltp=price,
+                    nifty_high=price + 1,
+                    nifty_low=price - 1,
+                )
+            )
+
+        with closing(sqlite3.connect(self.database_path)) as connection:
+            connection.row_factory = sqlite3.Row
+            minute_warmup = connection.execute(
+                """
+                SELECT adx_14_1m, plus_di_14_1m, minus_di_14_1m,
+                    di_spread_1m
+                FROM portfolio_nifty_raw
+                WHERE ts_ist = ?
+                """,
+                (
+                    (self.session_start + timedelta(minutes=27)).isoformat(
+                        timespec="seconds"
+                    ),
+                ),
+            ).fetchone()
+            minute_ready = connection.execute(
+                """
+                SELECT adx_14_1m, plus_di_14_1m, minus_di_14_1m,
+                    di_spread_1m
+                FROM portfolio_nifty_raw
+                WHERE ts_ist = ?
+                """,
+                (
+                    (self.session_start + timedelta(minutes=28)).isoformat(
+                        timespec="seconds"
+                    ),
+                ),
+            ).fetchone()
+            five_minute_warmup = connection.execute(
+                """
+                SELECT adx_14_5m, plus_di_14_5m, minus_di_14_5m,
+                    di_spread_5m
+                FROM portfolio_nifty_raw
+                WHERE ts_ist = ?
+                """,
+                (
+                    (self.session_start + timedelta(minutes=139)).isoformat(
+                        timespec="seconds"
+                    ),
+                ),
+            ).fetchone()
+            five_minute_ready = connection.execute(
+                """
+                SELECT adx_14_5m, plus_di_14_5m, minus_di_14_5m,
+                    di_spread_5m
+                FROM portfolio_nifty_raw
+                WHERE ts_ist = ?
+                """,
+                (
+                    (self.session_start + timedelta(minutes=140)).isoformat(
+                        timespec="seconds"
+                    ),
+                ),
+            ).fetchone()
+
+        self.assertEqual(tuple(minute_warmup), (None, 50.0, 0.0, 50.0))
+        self.assertEqual(
+            tuple(minute_ready),
+            (100.0, 50.0, 0.0, 50.0),
+        )
+        self.assertEqual(
+            tuple(five_minute_warmup),
+            (None, 83.33333333333333, 0.0, 83.33333333333333),
+        )
+        self.assertAlmostEqual(five_minute_ready[0], 100.0)
+        self.assertAlmostEqual(five_minute_ready[1], 83.33333333333333)
+        self.assertEqual(five_minute_ready[2], 0.0)
+        self.assertAlmostEqual(five_minute_ready[3], 83.33333333333333)
+
+    def test_directional_features_reset_after_missing_candles_and_measure_changes(
+        self,
+    ) -> None:
+        for offset in range(181):
+            if offset == 80:
+                continue
+            price = (
+                100.0 + offset
+                if offset < 150
+                else 249.0 - (offset - 150)
+            )
+            self.store.record_portfolio_nifty_raw(
+                self.sample(
+                    offset,
+                    nifty_ltp=price,
+                    nifty_high=price + 1,
+                    nifty_low=price - 1,
+                )
+            )
+
+        with closing(sqlite3.connect(self.database_path)) as connection:
+            connection.row_factory = sqlite3.Row
+            gap = connection.execute(
+                """
+                SELECT adx_14_1m, plus_di_14_1m, di_spread_change_3m,
+                    adx_change_3m
+                FROM portfolio_nifty_raw
+                WHERE ts_ist = ?
+                """,
+                (
+                    (self.session_start + timedelta(minutes=81)).isoformat(
+                        timespec="seconds"
+                    ),
+                ),
+            ).fetchone()
+            current = connection.execute(
+                """
+                SELECT di_spread_1m, di_spread_change_3m, adx_change_3m
+                FROM portfolio_nifty_raw
+                WHERE ts_ist = ?
+                """,
+                (
+                    (self.session_start + timedelta(minutes=175)).isoformat(
+                        timespec="seconds"
+                    ),
+                ),
+            ).fetchone()
+            previous = connection.execute(
+                """
+                SELECT di_spread_1m, adx_14_1m
+                FROM portfolio_nifty_raw
+                WHERE ts_ist = ?
+                """,
+                (
+                    (self.session_start + timedelta(minutes=172)).isoformat(
+                        timespec="seconds"
+                    ),
+                ),
+            ).fetchone()
+            current_adx = connection.execute(
+                """
+                SELECT adx_14_1m
+                FROM portfolio_nifty_raw
+                WHERE ts_ist = ?
+                """,
+                (
+                    (self.session_start + timedelta(minutes=175)).isoformat(
+                        timespec="seconds"
+                    ),
+                ),
+            ).fetchone()[0]
+
+        self.assertEqual(tuple(gap), (None, None, None, None))
+        self.assertIsNotNone(current["di_spread_change_3m"])
+        self.assertIsNotNone(current["adx_change_3m"])
+        self.assertNotEqual(current["di_spread_change_3m"], 0.0)
+        self.assertNotEqual(current["adx_change_3m"], 0.0)
+        self.assertAlmostEqual(
+            current["di_spread_change_3m"],
+            current["di_spread_1m"] - previous["di_spread_1m"],
+        )
+        self.assertAlmostEqual(
+            current["adx_change_3m"], current_adx - previous["adx_14_1m"]
+        )
+
+    def test_thirty_second_samples_form_only_completed_one_minute_candles(self) -> None:
+        samples = []
+        for sample_index in range(1, 57):
+            timestamp = self.session_start + timedelta(seconds=30 * sample_index)
+            price = 100.0 + sample_index // 2
+            samples.append(
+                (
+                    timestamp,
+                    MarketBar(
+                        nifty_ltp=price,
+                        nifty_high=price + 1,
+                        nifty_low=price - 1,
+                    ),
+                )
+            )
+
+        incomplete = calculate_directional_features(
+            samples,
+            self.session_start + timedelta(minutes=27, seconds=30),
+            self.session_start,
+            sampling_interval_seconds=30,
+        )
+        complete = calculate_directional_features(
+            samples,
+            self.session_start + timedelta(minutes=28),
+            self.session_start,
+            sampling_interval_seconds=30,
+        )
+
+        self.assertIsNone(incomplete["adx_14_1m"])
+        self.assertIsNotNone(complete["adx_14_1m"])
+        self.assertAlmostEqual(complete["adx_14_1m"], 100.0)
 
     def test_wilder_indicators_use_only_history_through_current_bar(self) -> None:
         for offset in range(35):
@@ -411,6 +654,24 @@ class PortfolioNiftyRawTests(unittest.TestCase):
                 """,
                 ((self.session_start + timedelta(minutes=30)).isoformat(timespec="seconds"),),
             ).fetchone()
+            persisted = connection.execute(
+                """
+                SELECT nifty_forward_return_5m, nifty_forward_return_15m,
+                    nifty_forward_move_atr_5m, nifty_forward_move_atr_15m,
+                    nifty_forward_efficiency_15m
+                FROM portfolio_nifty_forward_targets
+                WHERE portfolio_id = 'Banking' AND ts_ist = ?
+                """,
+                ((self.session_start + timedelta(minutes=15)).isoformat(timespec="seconds"),),
+            ).fetchone()
+            persisted_gap = connection.execute(
+                """
+                SELECT nifty_forward_efficiency_15m
+                FROM portfolio_nifty_forward_targets
+                WHERE portfolio_id = 'Gap' AND ts_ist = ?
+                """,
+                ((self.session_start + timedelta(minutes=15)).isoformat(timespec="seconds"),),
+            ).fetchone()
 
         self.assertAlmostEqual(complete["nifty_ltp"], 115.0)
         self.assertAlmostEqual(complete["atr_14"], 2.0)
@@ -423,6 +684,41 @@ class PortfolioNiftyRawTests(unittest.TestCase):
         self.assertIsNotNone(missing_path["nifty_forward_return_15m"])
         self.assertIsNone(missing_path["nifty_forward_efficiency_15m"])
         self.assertEqual(tuple(last_sample), (None, None, None, None, None))
+        self.assertAlmostEqual(
+            persisted["nifty_forward_return_5m"], complete["nifty_forward_return_5m"]
+        )
+        self.assertAlmostEqual(
+            persisted["nifty_forward_return_15m"], complete["nifty_forward_return_15m"]
+        )
+        self.assertAlmostEqual(
+            persisted["nifty_forward_move_atr_5m"],
+            complete["nifty_forward_move_atr_5m"],
+        )
+        self.assertAlmostEqual(
+            persisted["nifty_forward_move_atr_15m"],
+            complete["nifty_forward_move_atr_15m"],
+        )
+        self.assertEqual(
+            persisted["nifty_forward_efficiency_15m"],
+            complete["nifty_forward_efficiency_15m"],
+        )
+        self.assertIsNone(persisted_gap["nifty_forward_efficiency_15m"])
+
+        with closing(sqlite3.connect(self.database_path)) as connection:
+            connection.execute("DROP TABLE portfolio_nifty_forward_targets")
+        TimeSeriesStore(self.database_path)
+        with closing(sqlite3.connect(self.database_path)) as connection:
+            backfilled = connection.execute(
+                """
+                SELECT nifty_forward_return_5m, nifty_forward_return_15m,
+                    nifty_forward_move_atr_5m, nifty_forward_move_atr_15m,
+                    nifty_forward_efficiency_15m
+                FROM portfolio_nifty_forward_targets
+                WHERE portfolio_id = 'Banking' AND ts_ist = ?
+                """,
+                ((self.session_start + timedelta(minutes=15)).isoformat(timespec="seconds"),),
+            ).fetchone()
+        self.assertEqual(tuple(backfilled), tuple(persisted))
 
     def test_rolling_attribution_matches_linear_synthetic_relationship(self) -> None:
         price = 25000.0
@@ -519,15 +815,27 @@ class PortfolioNiftyRawTests(unittest.TestCase):
                 vwap=24995.0,
             )
         )
+        for offset in range(1, 16):
+            self.store.record_portfolio_nifty_raw(
+                self.sample(
+                    offset,
+                    nifty_ltp=25000.0 + offset,
+                    nifty_high=25001.0 + offset,
+                    nifty_low=24999.0 + offset,
+                )
+            )
 
         latest = self.store.recent_aggregated_observations(
             self.session_date, "Banking", limit=1
         )[0]
 
         self.assertEqual(latest["nifty_ltp"], 25000.0)
+        self.assertAlmostEqual(latest["nifty_forward_return_5m"], 5.0 / 25000.0)
+        self.assertAlmostEqual(latest["nifty_forward_return_15m"], 15.0 / 25000.0)
+        self.assertEqual(latest["nifty_forward_efficiency_15m"], 1.0)
         self.assertEqual(latest["vwap"], 24995.0)
         self.assertAlmostEqual(latest["profit_level_ratio"], 0.01)
-        self.assertEqual(latest["profit_positive_streak_min"], 1.0)
+        self.assertEqual(latest["profit_positive_streak_min"], 0.0)
         self.assertIsNone(latest["profit_positive_ratio_15m"])
         self.assertIsNone(latest["profit_slope_10m"])
         self.assertIn("profit_growth_consistency_10m", latest)

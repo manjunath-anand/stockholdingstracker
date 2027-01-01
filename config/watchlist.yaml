@@ -1,23 +1,63 @@
 market:
-  # Share quantities are used to calculate portfolio market value and day change.
-  portfolio:
-    BHARATFORG: 250
-    HCLTECH: 400
-    HDFCLIFE: 300
-    HDFCBANK: 300
-    ICICIBANK: 300
-    INFY: 1000
-    ITC: 700
-    JIOFIN:  1500
-    KAYNES: 100
-    KEC: 500
-    LICI: 600
-    LT: 350
-    PARAS: 150
-    PGEL: 200
-    PPLPHARMA: 1000
-    RELIANCE: 500
-    TCS: 1150
-
+  # Each top-level portfolio is a tab; nested group names are flattened.
+  portfolios:
+    BANKNIFTY:
+      HDFCBANK: 3000
+      ICICIBANK: 3000
+      AXISBANK: 3000
+      SBIN: 3000
+      KOTAKBANK: 3000
+      FEDERALBNK: 3000
+      INDUSINDBK: 3000
+    NIFTY:
+      Oil, Gas & Fuels:
+        RELIANCE: 80
+        PETRONET: 1075
+      Information Technology:
+        INFY: 450
+        TCS: 130
+        PERSISTENT: 55
+      Non-Bank Financials:
+        BAJFINANCE: 450
+        HDFCLIFE: 425
+        MCX: 100
+      Auto & Components:
+        M&M: 130
+        MARUTI: 18
+        BHARATFORG: 135
+      FMCG:
+        ITC: 1200
+        HINDUNILVR: 100
+        MARICO: 240
+      Capital Goods & Construction:
+        LT: 130
+        BHEL: 580
+      Telecom:
+        BHARTIARTL: 290
+        INDUSTOWER: 620
+      Healthcare & Pharma:
+        SUNPHARMA: 200
+        LAURUSLABS: 85
+      Metals & Mining:
+        HINDALCO: 450
+        JINDALSTEL: 175
+      Consumer Services:
+        ETERNAL: 750
+        INDHOTEL: 175
+      Consumer Durables:
+        TITAN: 55
+        DIXON: 10
+      Power & Utilities:
+        NTPC: 750
+        JSWENERGY: 235
+      Construction Materials:
+        ULTRACEMCO: 20
+        JKCEMENT: 20
+      Services & Logistics:
+        ADANIPORTS: 110
+        DELHIVERY: 200
+ 
 storage:
   sqlite_path: data/holdings.db
+  retention_days: 1
+  sampling_interval_seconds: 60
