@@ -24,6 +24,7 @@ from src.portfolio import calculate_portfolio_value
 from src.schedule import (
     INDIA_TIMEZONE,
     current_thirty_second_slot,
+    is_app_available,
     is_observation_slot,
     observation_interval_start,
 )
@@ -221,9 +222,15 @@ class SettingsTests(unittest.TestCase):
                 "      RELIANCE: 2\n"
                 "    NIFTY:\n"
                 "      Information Technology:\n"
-                "        INFY: 2\n"
+                "        Large:\n"
+                "          INFY: 2\n"
+                "        Mid:\n"
+                "          COFORGE: 3\n"
                 "      Other Holdings:\n"
-                "        RELIANCE: 4\n",
+                "        Large:\n"
+                "          RELIANCE: 4\n"
+                "        Small:\n"
+                "          RELIANCE: 4\n",
                 encoding="utf-8",
             )
 
@@ -233,14 +240,32 @@ class SettingsTests(unittest.TestCase):
                 settings.portfolios,
                 {
                     "BANKNIFTY": {"HDFCBANK": 3, "RELIANCE": 2},
-                    "NIFTY": {"INFY": 2, "RELIANCE": 4},
+                    "NIFTY": {"INFY": 2, "COFORGE": 3, "RELIANCE": 4},
                 },
             )
             self.assertEqual(list(settings.portfolios), ["BANKNIFTY", "NIFTY"])
             self.assertEqual(
                 settings.holdings,
-                {"HDFCBANK": 3, "RELIANCE": 6, "INFY": 2},
+                {"HDFCBANK": 3, "RELIANCE": 6, "INFY": 2, "COFORGE": 3},
             )
+
+    def test_rejects_conflicting_quantities_for_duplicate_grouped_symbols(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            config_path = Path(temporary_directory) / "watchlist.yaml"
+            config_path.write_text(
+                "market:\n"
+                "  portfolios:\n"
+                "    NIFTY:\n"
+                "      Technology:\n"
+                "        Large:\n"
+                "          INFY: 2\n"
+                "        Mid:\n"
+                "          INFY: 3\n",
+                encoding="utf-8",
+            )
+
+            with self.assertRaisesRegex(ValueError, "different quantities"):
+                load_settings(config_path)
 
     def test_rejects_sampling_intervals_that_do_not_align_with_feature_inputs(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -346,7 +371,7 @@ class TimeSeriesStoreTests(unittest.TestCase):
             self.assertNotIn("profit_change_1m", columns)
             self.assertNotIn("profit_acceleration", columns)
 
-    def test_recent_aggregated_observations_are_newest_first_and_limited(self) -> None:
+    def test_recent_aggregated_observations_are_paginated_newest_first(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             store = TimeSeriesStore(Path(temporary_directory) / "holdings.db")
             today = date.today()
@@ -362,14 +387,22 @@ class TimeSeriesStoreTests(unittest.TestCase):
                     1000.0,
                 )
 
-            observations = store.recent_aggregated_observations(today, "Banking")
+            first_page = store.recent_aggregated_observations(today, "Banking")
+            second_page = store.recent_aggregated_observations(
+                today, "Banking", limit=30, offset=30
+            )
 
-            self.assertEqual(len(observations), 30)
+            self.assertEqual(store.count_aggregated_observations(today, "Banking"), 35)
+            self.assertEqual(len(first_page), 30)
             self.assertEqual(
-                [row["profit"] for row in observations],
+                [row["profit"] for row in first_page],
                 [float(sample) for sample in range(34, 4, -1)],
             )
-            self.assertTrue(observations[0]["timestamp"].endswith("09:34:00+05:30"))
+            self.assertTrue(first_page[0]["timestamp"].endswith("09:34:00+05:30"))
+            self.assertEqual(
+                [row["profit"] for row in second_page],
+                [4.0, 3.0, 2.0, 1.0, 0.0],
+            )
 
     def test_negative_and_directional_durations_reset_when_conditions_change(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -632,6 +665,20 @@ class TimeSeriesStoreTests(unittest.TestCase):
 
 
 class SamplingScheduleTests(unittest.TestCase):
+    def test_app_is_available_daily_only_during_ist_window(self) -> None:
+        self.assertFalse(
+            is_app_available(datetime(2026, 11, 29, 8, 59, tzinfo=INDIA_TIMEZONE))
+        )
+        self.assertTrue(
+            is_app_available(datetime(2026, 11, 29, 9, 0, tzinfo=INDIA_TIMEZONE))
+        )
+        self.assertTrue(
+            is_app_available(datetime(2026, 11, 29, 15, 59, tzinfo=INDIA_TIMEZONE))
+        )
+        self.assertFalse(
+            is_app_available(datetime(2026, 11, 29, 16, 0, tzinfo=INDIA_TIMEZONE))
+        )
+
     def test_samples_thirty_second_slots_inside_configured_window(self) -> None:
         inside = datetime(2026, 11, 30, 9, 20, 42, tzinfo=INDIA_TIMEZONE)
         other_half_minute = datetime(2026, 11, 30, 9, 21, 12, tzinfo=INDIA_TIMEZONE)

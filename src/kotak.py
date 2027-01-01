@@ -9,7 +9,13 @@ import time
 from typing import Any
 
 from .config import Settings, validate_credentials
-from .instruments import Instrument, extract_quote_values, resolve_spot_instruments
+from .instruments import (
+    INDEX_QUOTE_NAMES,
+    Instrument,
+    extract_index_quote_values,
+    extract_quote_values,
+    resolve_spot_instruments,
+)
 
 
 def _check_response(response: Any, step: str) -> None:
@@ -62,19 +68,40 @@ class KotakMarketData:
         active_symbols = [
             symbol for symbol, quantity in self.settings.holdings.items() if quantity > 0
         ]
-        results: dict[str, list[dict[str, Any]]] = {}
+        equity_results: dict[str, list[dict[str, Any]]] = {}
         for symbol in active_symbols:
+            equity_results[symbol] = self._search_scrip(symbol, symbol)
+        return resolve_spot_instruments(equity_results, active_symbols)
+
+    def _search_scrip(
+        self, symbol: str, search_symbols: tuple[str, ...] | str
+    ) -> list[dict[str, Any]]:
+        candidates = (search_symbols,) if isinstance(search_symbols, str) else search_symbols
+        for position, search_symbol in enumerate(candidates):
             response = self.client.search_scrip(
                 exchange_segment="nse_cm",
-                symbol=symbol,
+                symbol=search_symbol,
                 expiry="",
                 option_type="",
                 strike_price="",
             )
-            if not isinstance(response, list):
-                raise RuntimeError(f"Kotak Neo scrip search failed for {symbol}: {response!r}")
-            results[symbol] = response
-        return resolve_spot_instruments(results, active_symbols)
+            if isinstance(response, list):
+                if response or position == len(candidates) - 1:
+                    return response
+                continue
+            message = response.get("message") if isinstance(response, dict) else None
+            if (
+                position < len(candidates) - 1
+                and isinstance(message, str)
+                and message.lower().startswith("no data found")
+            ):
+                continue
+            raise RuntimeError(
+                f"Kotak Neo scrip search failed for {symbol}: {response!r}"
+            )
+        raise RuntimeError(
+            f"Kotak Neo scrip search failed for {symbol}: {response!r}"
+        )
 
     def fetch_quotes(
         self, instruments: dict[str, Instrument]
@@ -88,3 +115,22 @@ class KotakMarketData:
         ):
             raise RuntimeError(f"Kotak Neo quotes failed: {response!r}")
         return extract_quote_values(response, instruments)
+
+    def fetch_index_quotes(
+        self,
+    ) -> dict[str, tuple[float, float, float]]:
+        response = self.client.quotes(
+            instrument_tokens=[
+                {
+                    "instrument_token": quote_name,
+                    "exchange_segment": "nse_cm",
+                }
+                for quote_name in INDEX_QUOTE_NAMES.values()
+            ],
+            quote_type="all",
+        )
+        if isinstance(response, dict) and any(
+            response.get(key) for key in ("error", "Error", "Error Message")
+        ):
+            raise RuntimeError(f"Kotak Neo index quotes failed: {response!r}")
+        return extract_index_quote_values(response)

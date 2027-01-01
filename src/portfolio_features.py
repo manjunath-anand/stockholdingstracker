@@ -17,6 +17,8 @@ _PROFIT_METRIC_FIELDS = (
     "profit_level_ratio",
     "profit_positive_streak_min",
     "profit_positive_ratio_15m",
+    "profit_slope_3m",
+    "profit_growth_consistency_3m",
     "profit_slope_10m",
     "profit_growth_consistency_10m",
     "profit_trend_r2_10m",
@@ -134,19 +136,27 @@ def calculate_profit_metrics(
         if profit <= 0:
             metrics["profit_positive_streak_min"] = 0.0
         else:
-            streak = 1
-            while True:
-                previous = observations_by_time.get(
-                    current.timestamp - timedelta(minutes=streak)
-                )
+            ordered_observations = sorted(
+                (observation for observation in (*history, current)),
+                key=lambda observation: observation.timestamp,
+            )
+            streak = 0.0
+            for index in range(len(ordered_observations) - 1, 0, -1):
+                newer = ordered_observations[index]
+                older = ordered_observations[index - 1]
                 if (
-                    previous is None
-                    or previous.profit is None
-                    or not isfinite(previous.profit)
-                    or previous.profit <= 0
+                    newer.profit is None
+                    or not isfinite(newer.profit)
+                    or newer.profit <= 0
+                    or older.profit is None
+                    or not isfinite(older.profit)
+                    or older.profit <= 0
                 ):
                     break
-                streak += 1
+                elapsed_minutes = (
+                    newer.timestamp - older.timestamp
+                ).total_seconds() / 60
+                streak += max(0.0, elapsed_minutes)
             metrics["profit_positive_streak_min"] = float(streak)
 
     positive_window = [
@@ -164,13 +174,18 @@ def calculate_profit_metrics(
             if observation is not None
         ) / 15.0
 
-    trend_window = [
-        observations_by_time.get(
-            current.timestamp - timedelta(minutes=minutes_ago)
-        )
-        for minutes_ago in range(10, -1, -1)
-    ]
-    if all(observation is not None for observation in trend_window):
+    for window_minutes, slope_field, consistency_field in (
+        (3, "profit_slope_3m", "profit_growth_consistency_3m"),
+        (10, "profit_slope_10m", "profit_growth_consistency_10m"),
+    ):
+        trend_window = [
+            observations_by_time.get(
+                current.timestamp - timedelta(minutes=minutes_ago)
+            )
+            for minutes_ago in range(window_minutes, -1, -1)
+        ]
+        if not all(observation is not None for observation in trend_window):
+            continue
         points = [
             observation
             for observation in trend_window
@@ -184,8 +199,44 @@ def calculate_profit_metrics(
             and points[index + 1].profit > points[index].profit
             for index in range(len(points) - 1)
         ]
-        metrics["profit_growth_consistency_10m"] = sum(changes) / 10.0
+        metrics[consistency_field] = (
+            sum(changes) / float(window_minutes)
+        )
 
+        profits = [observation.profit for observation in points]
+        if all(profit is not None and isfinite(profit) for profit in profits):
+            point_count = window_minutes + 1
+            x_values = list(range(point_count))
+            y_values = [float(profit) for profit in profits if profit is not None]
+            x_mean = window_minutes / 2.0
+            y_mean = sum(y_values) / point_count
+            sum_x_squared = sum(
+                (x_value - x_mean) ** 2 for x_value in x_values
+            )
+            covariance = sum(
+                (x_value - x_mean) * (y_value - y_mean)
+                for x_value, y_value in zip(x_values, y_values)
+            )
+            slope = covariance / sum_x_squared
+            if (
+                reference_value is not None
+                and isfinite(reference_value)
+                and reference_value > 0
+            ):
+                metrics[slope_field] = slope / reference_value
+
+    trend_window = [
+        observations_by_time.get(
+            current.timestamp - timedelta(minutes=minutes_ago)
+        )
+        for minutes_ago in range(10, -1, -1)
+    ]
+    if all(observation is not None for observation in trend_window):
+        points = [
+            observation
+            for observation in trend_window
+            if observation is not None
+        ]
         profits = [observation.profit for observation in points]
         if all(profit is not None and isfinite(profit) for profit in profits):
             x_values = list(range(11))
